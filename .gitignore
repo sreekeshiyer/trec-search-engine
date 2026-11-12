@@ -1,0 +1,50 @@
+# Compiled artifacts & Maven output
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+
+# IDE & Editor files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+._*
+__MACOSX/
+.AppleDouble/
+.LSOverride
+.Spotlight-V100/
+.Trashes/
+Thumbs.db
+
+# Logs & JVM crash dumps
+*.log
+hs_err_pid*.log
+replay_pid*.log
+
+# Large datasets, Lucene indexes, evaluation runs, and native tools
+# (Keep raw TREC corpora and generated indexes out of Git;
+#  un-ignore specific small files later if needed, e.g. !data/topics)
+data/
+index/
+results/
+trec_eval/
+*.tar.gz
+*.tgz
+*.tar.bz2
+*.zip
+*.gz
+*.Z
