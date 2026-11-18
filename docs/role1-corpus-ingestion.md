@@ -45,8 +45,9 @@ stop words and stemming belong in the analyzer.
 
 ### Federal Register titles
 Long notices are split into several consecutive DOCs and only the first part has a title. Checked on the full
-1994 data (`scripts/fr94_diag.py`, `scripts/fr94_diag2.py`): 12,316 DOCs have a title, 480 are untitled issue
-cover pages (one per file), and 42,834 are continuation parts. `<PARENT>` cannot be used to find the first part
+1994 data (`scripts/fr94_diag.py`, `scripts/fr94_diag2.py`): 12,316 DOCs have a title and 43,314 do not; of
+these, 36,008 get a `partOf` title (below), 480 are issue cover pages (one per file), and the rest are empty DOCs or
+parts with no detected title earlier in the same issue section (`stats` prints the exact split). `<PARENT>` cannot be used to find the first part
 (it often points to the cover page or to a different notice), so the parser goes by file order: an untitled part
 gets the nearest earlier title from the same issue section in `extra("partOf")`. `title` stays empty, so the
 indexer can choose: index `partOf` in the title field, give it a lower weight, or ignore it.
