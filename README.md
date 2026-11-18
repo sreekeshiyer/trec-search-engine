@@ -9,7 +9,7 @@
 | Component | Target Version | Notes |
 | --- | --- | --- |
 | **Java** | **25 (LTS)** | Compiled with `<maven.compiler.release>25</maven.compiler.release>` |
-| **Apache Maven** | **3.10.0+** | Enforced in `pom.xml` via `maven-enforcer-plugin` (`3.7.0`) |
+| **Apache Maven** | **3.8.0+** | Enforced in `pom.xml` via `maven-enforcer-plugin` (`3.7.0`) |
 | **Apache Lucene** | **10.6.0** | `lucene-core`, `lucene-analysis-common`, `lucene-queryparser` |
 
 ---
