@@ -16,7 +16,7 @@
     <properties>
         <!-- Toolchain & Library Versions (verified Nov 2026) -->
         <java.version>25</java.version>
-        <maven.min.version>3.10.0</maven.min.version>
+        <maven.min.version>3.8.0</maven.min.version>
         <lucene.version>10.6.0</lucene.version>
 
         <!-- Compiler & Encoding -->
