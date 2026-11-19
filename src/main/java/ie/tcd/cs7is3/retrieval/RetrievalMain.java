@@ -13,7 +13,7 @@ import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
 
 /**
- * Part 4 (Retrieval Models, Scoring & trec_eval) command-line entry point.
+ * (Retrieval Models, Scoring & trec_eval) command-line entry point.
  * Separate from App.java so each role can work without editing the same file.
  *
  * Run from the repo root after "mvn clean package":
