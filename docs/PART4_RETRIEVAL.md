@@ -106,7 +106,18 @@ store the same document-length information at index time.
 
 * `--fields "title^2,content"`: fields to search and their boosts (default `content`)
 * `--top 1000`: results per topic (default 1000, as the brief requires)
-* `--analyzer english|standard`: must match the analyzer that built the index (default `english`)
+* `--analyzer standard|english|porter|kstem|snowball|news-porter|news-kstem|news-snowball`:
+  must match the analyzer that built the index (default `news-porter`)
+
+Role 2's `IndexMain` builds the full corpus index with the same analyzer factory:
+
+```bash
+java --enable-native-access=ALL-UNNAMED -cp target/trec-search-engine-1.0.0-SNAPSHOT.jar \
+  ie.tcd.cs7is3.index.IndexMain data index/news-porter news-porter 8
+```
+
+For a fair analyzer comparison, build a separate index for each analyzer and pass
+that exact analyzer name to `RetrievalMain` when searching it.
 
 ## Outputs (all under the git-ignored `results/`)
 
