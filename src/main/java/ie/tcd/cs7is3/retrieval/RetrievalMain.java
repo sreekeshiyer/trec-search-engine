@@ -25,7 +25,7 @@ import org.apache.lucene.store.FSDirectory;
  *   grid   <indexDir> <queries.tsv> <resultsDir>            many models / parameters, one run file each
  *
  * Options (any command):
- *   --analyzer english|standard   default english (must match the analyzer used to build the index)
+ *   --analyzer <name>            default news-porter (must match the index analyzer)
  *   --fields title^2,content      fields to search and their boosts, default "content"
  *   --top 1000                    results per query, default 1000 (Part 2 requirement)
  */
@@ -34,30 +34,30 @@ public final class RetrievalMain {
     private RetrievalMain() {}
 
     public static void main(String[] args) throws Exception {
-        List<String> pos = new ArrayList<>();
-        Map<String, String> opt = new HashMap<>();
+        List<String> positionalArguments = new ArrayList<>();
+        Map<String, String> options = new HashMap<>();
         for (int i = 0; i < args.length; i++) {
             if (args[i].startsWith("--")) {
                 if (i + 1 >= args.length) {
                     fail("Option " + args[i] + " needs a value");
                 }
-                opt.put(args[i].substring(2), args[++i]);
+                options.put(args[i].substring(2), args[++i]);
             } else {
-                pos.add(args[i]);
+                positionalArguments.add(args[i]);
             }
         }
-        if (pos.isEmpty()) {
+        if (positionalArguments.isEmpty()) {
             usage();
             return;
         }
 
         Analyzer analyzer = null;
-        Map<String, Float> fields = null;
-        int topN = 0;
+        Map<String, Float> fieldBoosts = null;
+        int maxResults = 0;
         try {
-            analyzer = AnalyzerFactory.create(opt.getOrDefault("analyzer", "english"));
-            fields = QueryRunner.parseFields(opt.getOrDefault("fields", "content"));
-            topN = Integer.parseInt(opt.getOrDefault("top", "1000"));
+            analyzer = AnalyzerFactory.create(options.getOrDefault("analyzer", "news-porter"));
+            fieldBoosts = QueryRunner.parseFields(options.getOrDefault("fields", "content"));
+            maxResults = Integer.parseInt(options.getOrDefault("top", "1000"));
         } catch (IllegalArgumentException e) {
             fail(e.getMessage());
         }
@@ -67,49 +67,50 @@ public final class RetrievalMain {
         IndexSearcher.setMaxClauseCount(Math.max(IndexSearcher.getMaxClauseCount(), 8192));
 
         try {
-            dispatch(pos, analyzer, fields, topN);
+            dispatch(positionalArguments, analyzer, fieldBoosts, maxResults);
         } catch (IllegalArgumentException e) {
             fail(e.getMessage());
         }
     }
 
-    private static void dispatch(List<String> pos, Analyzer analyzer, Map<String, Float> fields, int topN)
+    private static void dispatch(List<String> arguments, Analyzer analyzer,
+                                 Map<String, Float> fieldBoosts, int maxResults)
             throws Exception {
-        switch (pos.get(0)) {
+        switch (arguments.get(0)) {
             case "prepare-sample" -> {
-                need(pos, 3);
-                CranfieldSample.prepare(Path.of(pos.get(1)), Path.of(pos.get(2)), analyzer);
+                checkArgumentCount(arguments, 3);
+                CranfieldSample.prepare(Path.of(arguments.get(1)), Path.of(arguments.get(2)), analyzer);
             }
             case "search" -> {
-                need(pos, 5);
-                String spec = pos.get(3);
-                try (Directory dir = FSDirectory.open(Path.of(pos.get(1)));
+                checkArgumentCount(arguments, 5);
+                String modelSpec = arguments.get(3);
+                try (Directory dir = FSDirectory.open(Path.of(arguments.get(1)));
                      DirectoryReader reader = DirectoryReader.open(dir)) {
                     IndexSearcher searcher = new IndexSearcher(reader);
-                    searcher.setSimilarity(ModelFactory.create(spec));
-                    List<QueryRunner.QueryEntry> queries = QueryRunner.readQueries(Path.of(pos.get(2)));
-                    int answered = QueryRunner.run(searcher, analyzer, fields, queries, topN,
-                            ModelFactory.runTag(spec), Path.of(pos.get(4)));
+                    searcher.setSimilarity(ModelFactory.create(modelSpec));
+                    List<QueryRunner.QueryEntry> queries = QueryRunner.readQueries(Path.of(arguments.get(2)));
+                    int answered = QueryRunner.run(searcher, analyzer, fieldBoosts, queries, maxResults,
+                            ModelFactory.runTag(modelSpec), Path.of(arguments.get(4)));
                     System.out.println("Searched " + queries.size() + " queries (" + answered
-                            + " with results) using " + spec + " -> " + pos.get(4));
+                            + " with results) using " + modelSpec + " -> " + arguments.get(4));
                 }
             }
             case "grid" -> {
-                need(pos, 4);
-                GridSearch.run(Path.of(pos.get(1)), Path.of(pos.get(2)), Path.of(pos.get(3)),
-                        analyzer, fields, topN, GridSearch.defaultGrid());
+                checkArgumentCount(arguments, 4);
+                GridSearch.run(Path.of(arguments.get(1)), Path.of(arguments.get(2)), Path.of(arguments.get(3)),
+                        analyzer, fieldBoosts, maxResults, GridSearch.defaultGrid());
             }
             default -> {
                 usage();
-                fail("Unknown command: " + pos.get(0));
+                fail("Unknown command: " + arguments.get(0));
             }
         }
     }
 
-    private static void need(List<String> pos, int count) {
-        if (pos.size() != count) {
+    private static void checkArgumentCount(List<String> arguments, int expectedCount) {
+        if (arguments.size() != expectedCount) {
             usage();
-            fail("Wrong number of arguments for " + pos.get(0));
+            fail("Wrong number of arguments for " + arguments.get(0));
         }
     }
 
@@ -130,7 +131,8 @@ public final class RetrievalMain {
             Models: bm25 | bm25:k1=0.9,b=0.4 | vsm | lmd:mu=1000 | lmjm:lambda=0.7 | dfr:c=1.0 | ib:c=1.0
 
             Options:
-              --analyzer english|standard   (default english)
+              --analyzer standard|english|porter|kstem|snowball|news-porter|news-kstem|news-snowball
+                                           (default news-porter; must match the index analyzer)
               --fields   title^2,content    (default content)
               --top      1000               (default 1000)
             """);
