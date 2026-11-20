@@ -59,7 +59,7 @@ curl -s "https://get.sdkman.io" | bash
 source "$HOME/.sdkman/bin/sdkman-init.sh"
 
 sdk install java 25-tem
-sdk install maven 3.10.0
+sdk install maven 3.8.0
 ```
 
 ### Option C: Ubuntu / Debian VM (Manual / `apt`)
@@ -124,6 +124,32 @@ java --enable-native-access=ALL-UNNAMED -jar target/trec-search-engine-1.0.0-SNA
 
 > **Why `--enable-native-access=ALL-UNNAMED`?**
 > Apache Lucene 10 uses Java's Foreign Function & Memory API (`MemorySegment`) in `MMapDirectory` / `PosixNativeAccess` when reading disk-backed indexes. On Java 24+, passing `--enable-native-access=ALL-UNNAMED` prevents JVM warnings about restricted native method access from the unnamed module.
+
+### 5. Run the full TREC pipeline
+
+After packaging, the production command builds the full index and writes BM25 baseline,
+pseudo-relevance-feedback, VSM, BM25-grid, language-model, DFR, and IB runs for all
+topics in the supplied topics file:
+
+```bash
+java --enable-native-access=ALL-UNNAMED \
+  -cp target/trec-search-engine-1.0.0-SNAPSHOT.jar \
+  ie.tcd.cs7is3.retrieval.RetrievalMain trec data topics index results
+```
+
+The generated files are written to `results/`, including
+`run_bm25_baseline.txt`, `run_bm25_prf.txt`, and one `.txt` file per grid setting.
+Evaluate them with:
+
+```bash
+python3 scripts/evaluate.py \
+  --qrels qrels.assignment2.part1 \
+  --runs results \
+  --out results/league_table.csv
+```
+Federal Register identifiers are canonicalised consistently when indexing and when
+the qrels are passed to `trec_eval`, including the source format that contains a
+space in the identifier.
 
 ---
 

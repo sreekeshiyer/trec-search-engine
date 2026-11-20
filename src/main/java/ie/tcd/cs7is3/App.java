@@ -1,207 +1,224 @@
 package ie.tcd.cs7is3;
 
 import ie.tcd.cs7is3.index.IndexManager;
-import ie.tcd.cs7is3.model.ParsedDocument;
 import ie.tcd.cs7is3.model.Topic;
-import ie.tcd.cs7is3.parser.DocumentParser;
-import ie.tcd.cs7is3.search.SearchPipeline;
-import ie.tcd.cs7is3.topic.PseudoRelevanceFeedback;
-import ie.tcd.cs7is3.topic.QueryStrategy;
 import ie.tcd.cs7is3.topic.TopicParser;
-import ie.tcd.cs7is3.topic.TopicQueryFormulator;
-import org.apache.lucene.search.IndexSearcher;
-import org.apache.lucene.search.Query;
+import ie.tcd.cs7is3.tuning.Metrics;
+import ie.tcd.cs7is3.tuning.Qrels;
+import ie.tcd.cs7is3.tuning.Tuner;
+import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FSDirectory;
 
-import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
- * End-to-end integration driver for the TREC Search Engine.
+ * End-to-end pipeline for the TREC Search Engine, using the best configuration found by
+ * {@link ie.tcd.cs7is3.tuning.Tuner} (MAP 0.3963 on qrels.assignment2.part1):
+ * <ol>
+ *   <li>Parse FT, FR94, FBIS and LA Times ({@link ie.tcd.cs7is3.ingest.CorpusReader}).</li>
+ *   <li>Index with the {@code trec-kstem} analyzer: standard tokenizer, possessives, ASCII folding,
+ *       lower case, extended stop list, KStem ({@link IndexManager}, {@link ie.tcd.cs7is3.index.IndexSchema}).</li>
+ *   <li>For every topic: weighted query (title 1, description 1, positive narrative 0.5, TREC instruction words
+ *       removed), headline boost 0.1, proximity clauses for adjacent title words (weight 0.2, window 8),
+ *       RM3 feedback (5 documents, 40 terms, original weight 0.5, term in at least 2 feedback documents).</li>
+ *   <li>Three runs with different retrieval models (DFR I(F)-B-H2 c=1.5, DFR I(ne)-B-H2 c=1, axiomatic F2-EXP),
+ *       fused with CombSUM of min-max normalised scores, 1000 results per topic.</li>
+ * </ol>
  *
- * <p>Integrates:
- * <ul>
- *   <li>{@link DocumentParser} - Production SGML parser handling ft, fr94, fbis, and latimes.</li>
- *   <li>{@link IndexManager} - Lucene index building with exact DOCNO StringField preservation.</li>
- *   <li>
- *       {@link TopicParser}, {@link TopicQueryFormulator}, and {@link PseudoRelevanceFeedback} -
- *       Topic parsing, 3 query formulation strategies, narrative negative filtering, and PRF expansion.
- *   </li>
- *   <li> {@link SearchPipeline} - BM25 search and 6-column TREC run file export for trec_eval.</li>
- * </ul>
+ * <pre>
+ * java --enable-native-access=ALL-UNNAMED -Xmx6g -jar target/trec-search-engine-1.0.0-SNAPSHOT.jar [options]
+ *   --data DIR       corpus folder with ft/ fr94/ fbis/ latimes/   (default data)
+ *   --topics FILE    TREC topics file                              (default topics)
+ *   --index DIR      index folder                                  (default index-kstem)
+ *   --run FILE       output run file                               (default results/run_final.txt)
+ *   --qrels FILE     optional: print MAP, P@5, P@10, recall@1000 against these qrels
+ *   --config TEXT    optional: another configuration from the tuner (default: the best one)
+ *   --threads N      threads for indexing and searching            (default: all cores)
+ *   --search-only    reuse the existing index instead of rebuilding it
+ * </pre>
  */
 public class App {
 
+    /** Analyzer of the best configuration; the index must be built with it. */
+    public static final String ANALYZER = "trec-kstem";
+
+    /** Name under which the index is referred to in {@link #BEST_CONFIG}. */
+    private static final String INDEX_NAME = "kstem";
+
+    private static final String QUERY_AND_FEEDBACK =
+            "|q:t=1,d=1,n=0.5,tb=0.1,lb=0,ph=0.2,slop=8|rm3:docs=5,terms=40,w=0.5,min=2";
+
+    /** The best configuration found by the tuner: CombSUM fusion of three retrieval models. */
+    public static final String BEST_CONFIG = "fuse:combsum = "
+            + INDEX_NAME + "@dfr-ifb:c=1.5" + QUERY_AND_FEEDBACK + " + "
+            + INDEX_NAME + "@dfr-ineb:c=1" + QUERY_AND_FEEDBACK + " + "
+            + INDEX_NAME + "@axf2exp" + QUERY_AND_FEEDBACK;
+
+    private static final long EXPECTED_DOCS = 528_155;
+    private static final int EXPECTED_TOPICS = 50;
+
     public static void main(String[] args) {
-        System.out.println("================================================================================");
-        System.out.println("   CS7IS3 Information Retrieval - Apache Lucene 10.6.0 (Java 25)               ");
-        System.out.println("   End-to-End Pipeline: Production Corpus & Topics Integration                 ");
-        System.out.println("================================================================================\n");
-
+        Map<String, String> opt;
         try {
-            // -------------------------------------------------------------------------
-            // STEP 1: Task 1 - Ingest & Parse Corpus Documents (ft, fr94, fbis, latimes)
-            // -------------------------------------------------------------------------
-            System.out.println("[TASK 1: Corpus Ingestion] Initializing document parser...");
-            DocumentParser docParser = new DocumentParser();
-
-            // Quick sanity check parsing the exact Financial Times SGML structure
-            List<ParsedDocument> snippetDocs = docParser.parseString(getSampleFtSgmlSnippet());
-            if (!snippetDocs.isEmpty()) {
-                ParsedDocument testDoc = snippetDocs.get(0);
-                System.out.printf("  -> Verified SGML Parser on test snippet: DOCNO='%s', HEADLINE='%s'%n",
-                        testDoc.docno(), testDoc.headline());
-            }
-
-            // Path to your raw search collection directory
-            Path corpusDir = args.length > 0 ? Paths.get(args[0]) : Paths.get("data/corpus");
-
-            // -------------------------------------------------------------------------
-            // STEP 2: Task 2 - Build Lucene Index with Standard Schema
-            // -------------------------------------------------------------------------
-            System.out.println("\n[TASK 2: Indexing Architecture] Building Lucene index schema...");
-            try (IndexManager indexManager = new IndexManager()) {
-                // Stream documents directly from the corpus directory into IndexWriter
-                long indexedDocs = indexManager.buildIndexFromCorpus(corpusDir, docParser);
-                System.out.printf("  -> Lucene index built successfully with %,d documents.%n", indexedDocs);
-                IndexSearcher searcher = indexManager.getIndexSearcher();
-
-                // ---------------------------------------------------------------------
-                // STEP 3: Task 3 - Topic Parsing, Query Formulation & PRF Expansion
-                // ---------------------------------------------------------------------
-                System.out.println("\n[TASK 3: Topic Processing & PRF] Parsing TREC-8 Topics (401-450)...");
-                Path topicsPath = Paths.get("data/topics/topics.401-450");
-                TopicParser topicParser = new TopicParser();
-
-                List<Topic> topics;
-                if (topicsPath.toFile().exists()) {
-                    topics = topicParser.parseFile(topicsPath);
-                    System.out.printf("  -> Successfully parsed %d topics from %s%n", topics.size(), topicsPath);
-                } else {
-                    System.out.println("  -> topics file not found on disk; falling back to sample topic string.");
-                    topics = topicParser.parseString(getFallbackTopicString());
-                }
-
-                TopicQueryFormulator formulator = new TopicQueryFormulator(indexManager.getAnalyzer());
-                PseudoRelevanceFeedback prf = new PseudoRelevanceFeedback(indexManager.getAnalyzer());
-
-                // Demonstrate Task 3 features on Topic 401
-                Topic demoTopic = topics.get(0); // 401: foreign minorities, Germany
-                System.out.println("\n--- [TASK 3 DEMO] Topic Formulation & Filtering on Topic #" + demoTopic.id() + " ---");
-                System.out.println("  Raw Title       : " + demoTopic.title());
-                System.out.println("  Raw Description : " + demoTopic.description());
-                System.out.println("  Raw Narrative   : " + demoTopic.narrative());
-
-                String queryTitleOnly = formulator.buildQueryText(demoTopic, QueryStrategy.TITLE_ONLY);
-                String queryTitleDesc = formulator.buildQueryText(demoTopic, QueryStrategy.TITLE_DESC);
-                String queryFilteredNarr = formulator.buildQueryText(demoTopic, QueryStrategy.TITLE_DESC_NARR);
-
-                System.out.println("\n  [Strategy 1: TITLE_ONLY]      -> " + queryTitleOnly);
-                System.out.println("  [Strategy 2: TITLE_DESC]      -> " + queryTitleDesc);
-                System.out.println("  [Strategy 3: TITLE_DESC_NARR] -> " + queryFilteredNarr);
-                System.out.println("  (Notice: negative statements like 'immigration difficulties is not relevant' were stripped!)");
-
-                // Execute baseline query
-                Query baselineQuery = formulator.formulateLuceneQuery(demoTopic, QueryStrategy.TITLE_DESC);
-                System.out.println("\n  Parsed Lucene Query (Multi-field boosted):");
-                System.out.println("  -> " + baselineQuery);
-
-                // Apply Pseudo-Relevance Feedback (PRF / Blind Feedback)
-                System.out.println("\n--- [TASK 3 DEMO] Applying Pseudo-Relevance Feedback (PRF Expansion) ---");
-                PseudoRelevanceFeedback.PRFResult prfResult = prf.expandQuery(searcher, baselineQuery);
-
-                System.out.println("  Expanded Query with PRF Boosts:");
-                System.out.println("  -> " + prfResult.expandedQuery());
-                System.out.println("  Top Expansion Terms Extracted (TF-IDF Scored):");
-                for (PseudoRelevanceFeedback.ExpandedTerm term : prfResult.expansionTerms()) {
-                    System.out.printf("     * '%s' (weight = %.4f)%n", term.term(), term.weight());
-                }
-
-                // ---------------------------------------------------------------------
-                // STEP 4: Task 4 - Execute Retrieval & Export Official TREC Run
-                // ---------------------------------------------------------------------
-                System.out.println("\n[TASK 4: Retrieval & Run Export] Executing batch retrieval & exporting run files...");
-                SearchPipeline searchPipeline = new SearchPipeline();
-                List<SearchPipeline.SearchHit> allBaselineHits = new ArrayList<>();
-                List<SearchPipeline.SearchHit> allPrfHits = new ArrayList<>();
-
-                for (Topic topic : topics) {
-                    Query bQuery = formulator.formulateLuceneQuery(topic, QueryStrategy.TITLE_DESC);
-                    List<SearchPipeline.SearchHit> bHits = searchPipeline.searchTopic(
-                            searcher, topic, bQuery, 1000, "BM25_TITLE_DESC");
-                    allBaselineHits.addAll(bHits);
-
-                    PseudoRelevanceFeedback.PRFResult expanded = prf.expandQuery(searcher, bQuery);
-                    List<SearchPipeline.SearchHit> prfHits = searchPipeline.searchTopic(
-                            searcher, topic, expanded.expandedQuery(), 1000, "BM25_PRF_EXPANDED");
-                    allPrfHits.addAll(prfHits);
-                }
-
-                File baselineRunFile = new File("results/run_bm25_baseline.txt");
-                File prfRunFile = new File("results/run_bm25_prf.txt");
-
-                int baselineLines = searchPipeline.exportTrecRunFile(allBaselineHits, baselineRunFile);
-                int prfLines = searchPipeline.exportTrecRunFile(allPrfHits, prfRunFile);
-
-                System.out.printf("  -> Exported %d lines to %s%n", baselineLines, baselineRunFile.getPath());
-                System.out.printf("  -> Exported %d lines to %s%n", prfLines, prfRunFile.getPath());
-
-                System.out.println("\nSample TREC output lines (compatible with NIST trec_eval):");
-                for (int i = 0; i < Math.min(3, allPrfHits.size()); i++) {
-                    System.out.println("  " + allPrfHits.get(i).toTrecLine());
-                }
-
-                System.out.println("\n================================================================================");
-                System.out.println("   Pipeline executed successfully! Clean build and ready for teammates.        ");
-                System.out.println("================================================================================");
-            }
+            opt = parseArgs(args);
+        } catch (IllegalArgumentException e) {
+            System.err.println("Error: " + e.getMessage());
+            printUsage();
+            System.exit(2);
+            return;
+        }
+        try {
+            run(opt);
         } catch (Exception e) {
-            System.err.println("Pipeline failed: " + e.getMessage());
+            System.err.println("\nPipeline failed: " + e.getMessage());
             e.printStackTrace(System.err);
             System.exit(1);
         }
     }
 
-    private static String getSampleFtSgmlSnippet() {
-        return """
-               <DOC>
-               <DOCNO>FT922-400</DOCNO>
-               <PROFILE>_AN-CF0AFAD1FT</PROFILE>
-               <DATE>920627
-               </DATE>
-               <HEADLINE>
-               FT  27 JUN 92 / MPs see danger in BT vans' grey paint scheme
-               </HEADLINE>
-               <BYLINE>
-                  By DAVID OWEN
-               </BYLINE>
-               <TEXT>
-               IT IS the largest fleet of commercial vehicles in Europe. But is it the
-               right colour?
-               British Telecom is in the process of repainting about 70,000 yellow cars and
-               vans grey.
-               </TEXT>
-               <PUB>The Financial Times
-               </PUB>
-               <PAGE>
-               London Page 4
-               </PAGE>
-               </DOC>
-               """;
+    private static void run(Map<String, String> opt) throws Exception {
+        Path dataDir = Path.of(opt.getOrDefault("data", "data"));
+        Path topicsFile = Path.of(opt.getOrDefault("topics", "topics"));
+        Path indexDir = Path.of(opt.getOrDefault("index", "index-kstem"));
+        Path runFile = Path.of(opt.getOrDefault("run", "results/run_final.txt"));
+        String config = opt.getOrDefault("config", BEST_CONFIG);
+        int threads = Integer.parseInt(opt.getOrDefault("threads",
+                String.valueOf(Runtime.getRuntime().availableProcessors())));
+        boolean searchOnly = opt.containsKey("search-only");
+
+        System.out.println("CS7IS3 TREC Search Engine - Apache Lucene 10.6.0 (Java 25)");
+        System.out.printf("  data=%s  topics=%s  index=%s  analyzer=%s%n", dataDir, topicsFile, indexDir, ANALYZER);
+        System.out.println("  config: " + config);
+        System.out.println();
+
+        // Check the cheap inputs before the long indexing step
+        List<Topic> topics = loadTopics(topicsFile);
+        Qrels qrels = opt.containsKey("qrels") ? Qrels.load(Path.of(opt.get("qrels"))) : null;
+
+        if (searchOnly) {
+            checkExistingIndex(indexDir);
+        } else {
+            buildIndex(dataDir, indexDir, threads);
+        }
+
+        System.out.printf("%n[3] Searching %d topics and writing %s ...%n", topics.size(), runFile);
+        long start = System.nanoTime();
+        Metrics m = Tuner.writeRun(Map.of(INDEX_NAME, indexDir), topics, qrels, config, runFile,
+                "cs7is3_kstem_dfr_rm3_fusion", threads);
+        System.out.printf("  -> done in %.0f s%n", (System.nanoTime() - start) / 1e9);
+
+        checkRunFile(runFile, topics.size());
+        if (m != null) {
+            System.out.println("\n  MAP     P@5     P@10    R@1000   (topics judged in the qrels)");
+            System.out.println("  " + m.row());
+        }
+        System.out.println("\nEvaluate: trec_eval/trec_eval -m map -m P.5,10 -m recall.1000 <qrels> " + runFile);
     }
 
-    private static String getFallbackTopicString() {
-        return """
-               <top>
-               <num> Number: 401
-               <title> foreign minorities, Germany
-               <desc> Description:
-               What language and cultural differences impede the integration of foreign minorities in Germany?
-               <narr> Narrative:
-               A relevant document will focus on the causes of the lack of integration in a significant way; that is, the mere mention of immigration difficulties is not relevant.
-               </top>
-               """;
+    // ------------------------------------------------------------------ steps
+
+    private static List<Topic> loadTopics(Path topicsFile) throws IOException {
+        if (!Files.isRegularFile(topicsFile)) {
+            throw new IllegalStateException("Topics file not found: " + topicsFile.toAbsolutePath());
+        }
+        List<Topic> topics = new TopicParser().parseFile(topicsFile);
+        if (topics.isEmpty()) {
+            throw new IllegalStateException("No <top> topics could be parsed from " + topicsFile.toAbsolutePath());
+        }
+        System.out.printf("[0] Parsed %d topics (%s to %s)%n",
+                topics.size(), topics.get(0).id(), topics.get(topics.size() - 1).id());
+        if (topics.size() != EXPECTED_TOPICS) {
+            System.err.printf("WARNING: expected %d topics, parsed %d%n", EXPECTED_TOPICS, topics.size());
+        }
+        return topics;
+    }
+
+    private static void buildIndex(Path dataDir, Path indexDir, int threads) throws IOException {
+        System.out.printf("[1-2] Parsing %s and indexing into %s with %s (%d threads), ~7 min...%n",
+                dataDir.toAbsolutePath(), indexDir.toAbsolutePath(), ANALYZER, threads);
+        long start = System.nanoTime();
+        try (IndexManager indexManager = new IndexManager(indexDir, ANALYZER)) {
+            long n = indexManager.buildIndex(dataDir, threads);   // throws if the data folder is missing or empty
+            System.out.printf("  -> Indexed %,d documents in %.1f min%n", n, (System.nanoTime() - start) / 6e10);
+            if (n != EXPECTED_DOCS) {
+                System.err.printf("WARNING: expected %,d documents for the full corpus, indexed %,d%n", EXPECTED_DOCS, n);
+            }
+        }
+    }
+
+    private static void checkExistingIndex(Path indexDir) throws IOException {
+        try (Directory dir = FSDirectory.open(indexDir)) {
+            if (!DirectoryReader.indexExists(dir)) {
+                throw new IllegalStateException("No index in " + indexDir.toAbsolutePath()
+                        + " (run once without --search-only to build it)");
+            }
+            try (DirectoryReader reader = DirectoryReader.open(dir)) {
+                String builtWith = IndexManager.analyzerOf(reader);
+                if (!builtWith.isEmpty() && !builtWith.equals(ANALYZER)) {
+                    throw new IllegalStateException("The index in " + indexDir + " was built with '" + builtWith
+                            + "', but the best configuration needs '" + ANALYZER + "'. Rebuild it without --search-only.");
+                }
+                System.out.printf("[1-2] --search-only: reusing %s (%,d documents, analyzer %s)%n",
+                        indexDir, reader.numDocs(), builtWith.isEmpty() ? "unknown" : builtWith);
+            }
+        }
+    }
+
+    /** Every topic must have results; fewer than 1000 is reported. */
+    private static void checkRunFile(Path runFile, int topicCount) throws IOException {
+        Map<String, Integer> perTopic = new HashMap<>();
+        for (String line : Files.readAllLines(runFile)) {
+            String[] p = line.split(" ");
+            if (p.length == 6) perTopic.merge(p[0], 1, Integer::sum);
+        }
+        long full = perTopic.values().stream().filter(n -> n == 1000).count();
+        System.out.printf(Locale.ROOT, "  Check: %d of %d topics have results, %d have 1000.%n",
+                perTopic.size(), topicCount, full);
+        if (perTopic.size() < topicCount) {
+            throw new IllegalStateException("Some topics have no results in " + runFile);
+        }
+    }
+
+    // ------------------------------------------------------------------ arguments
+
+    private static Map<String, String> parseArgs(String[] args) {
+        Map<String, String> opt = new HashMap<>();
+        List<String> withValue = List.of("data", "topics", "index", "run", "qrels", "config", "threads");
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a.equals("--help") || a.equals("-h")) {
+                printUsage();
+                System.exit(0);
+            } else if (a.equals("--search-only")) {
+                opt.put("search-only", "true");
+            } else if (a.startsWith("--") && withValue.contains(a.substring(2))) {
+                if (i + 1 >= args.length) throw new IllegalArgumentException("Option " + a + " needs a value");
+                opt.put(a.substring(2), args[++i]);
+            } else {
+                throw new IllegalArgumentException("Unknown argument: " + a);
+            }
+        }
+        return opt;
+    }
+
+    private static void printUsage() {
+        System.out.println("""
+            Usage: java --enable-native-access=ALL-UNNAMED -Xmx6g -jar target/trec-search-engine-1.0.0-SNAPSHOT.jar [options]
+              --data DIR       corpus folder with ft/ fr94/ fbis/ latimes/   (default data)
+              --topics FILE    TREC topics file                              (default topics)
+              --index DIR      index folder                                  (default index-kstem)
+              --run FILE       output run file                               (default results/run_final.txt)
+              --qrels FILE     optional: print MAP, P@5, P@10, recall@1000
+              --config TEXT    optional: another configuration from the tuner (default: the best one)
+              --threads N      threads for indexing and searching            (default: all cores)
+              --search-only    reuse the existing index instead of rebuilding it
+            """);
     }
 }

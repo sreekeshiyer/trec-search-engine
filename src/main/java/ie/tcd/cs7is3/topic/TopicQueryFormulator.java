@@ -1,5 +1,6 @@
 package ie.tcd.cs7is3.topic;
 
+import ie.tcd.cs7is3.index.IndexSchema;
 import ie.tcd.cs7is3.model.Topic;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.queryparser.classic.MultiFieldQueryParser;
@@ -18,7 +19,7 @@ public class TopicQueryFormulator {
     private final Map<String, Float> fieldBoosts;
 
     public TopicQueryFormulator(Analyzer analyzer) {
-        this(analyzer, new String[]{"headline", "title", "content"}, createDefaultBoosts());
+        this(analyzer, IndexSchema.SEARCH_FIELDS, createDefaultBoosts());
     }
 
     public TopicQueryFormulator(Analyzer analyzer, String[] targetFields, Map<String, Float> fieldBoosts) {
@@ -29,10 +30,9 @@ public class TopicQueryFormulator {
 
     private static Map<String, Float> createDefaultBoosts() {
         Map<String, Float> boosts = new HashMap<>();
-        // Headline carries high topical density; content provides depth
-        boosts.put("headline", 2.0f);
-        boosts.put("title", 1.5f);
-        boosts.put("content", 1.0f);
+        // The title (article headline) carries high topical density; content provides depth
+        boosts.put(IndexSchema.TITLE, 1.5f);
+        boosts.put(IndexSchema.CONTENT, 1.0f);
         return boosts;
     }
 

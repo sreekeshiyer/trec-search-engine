@@ -1,19 +1,21 @@
 package ie.tcd.cs7is3.topic;
 
+import ie.tcd.cs7is3.index.IndexSchema;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.StoredFields;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.queryparser.classic.MultiFieldQueryParser;
-import org.apache.lucene.queryparser.classic.ParseException;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.BoostQuery;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.search.QueryVisitor;
 import org.apache.lucene.search.ScoreDoc;
+import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
 
 import java.io.IOException;
@@ -38,6 +40,11 @@ import java.util.Set;
  *   <li>Selects the top-M highest-scoring expansion terms.</li>
  *   <li>Constructs a boosted {@link BooleanQuery} combining the original query with expansion terms.</li>
  * </ol>
+ *
+ * <p>The candidate terms are already analysed (lower-cased, stop-worded, stemmed), so the expansion
+ * clauses are built directly as {@link TermQuery}s rather than re-parsed through a QueryParser.
+ * This avoids stemming a stem twice and any locale-dependent number formatting of boosts.
+ * Needs the searched text fields to be stored ({@link IndexSchema} stores them).
  */
 public class PseudoRelevanceFeedback {
 
@@ -58,7 +65,7 @@ public class PseudoRelevanceFeedback {
     public record PRFResult(Query expandedQuery, List<ExpandedTerm> expansionTerms) {}
 
     public PseudoRelevanceFeedback(Analyzer analyzer) {
-        this(analyzer, new String[]{"headline", "title", "content"}, 5, 8, 1.0f, 0.5f);
+        this(analyzer, IndexSchema.SEARCH_FIELDS, 5, 8, 1.0f, 0.5f);
     }
 
     public PseudoRelevanceFeedback(
@@ -82,10 +89,9 @@ public class PseudoRelevanceFeedback {
      * @param searcher     The Lucene IndexSearcher to query.
      * @param initialQuery The baseline topic query.
      * @return PRFResult containing the expanded query and the list of selected terms.
-     * @throws IOException    If index reading fails.
-     * @throws ParseException If parsing expansion clauses fails.
+     * @throws IOException If index reading fails.
      */
-    public PRFResult expandQuery(IndexSearcher searcher, Query initialQuery) throws IOException, ParseException {
+    public PRFResult expandQuery(IndexSearcher searcher, Query initialQuery) throws IOException {
         TopDocs topDocs = searcher.search(initialQuery, topKDocs);
         if (topDocs.scoreDocs.length == 0) {
             // No hits to expand from; return original query unmodified
@@ -95,17 +101,17 @@ public class PseudoRelevanceFeedback {
         IndexReader reader = searcher.getIndexReader();
         int totalDocs = reader.numDocs();
 
-        // 1. Identify words already in the original query
-        Set<String> originalQueryTerms = extractTokensFromQuery(initialQuery);
+        // 1. Identify terms already in the original query
+        Set<String> originalQueryTerms = extractTermsFromQuery(initialQuery);
 
         // 2. Count term frequencies across top-K pseudo-relevant documents
         Map<String, Integer> topKTermFreqs = new HashMap<>();
-
+        StoredFields storedFields = searcher.storedFields();
         for (ScoreDoc scoreDoc : topDocs.scoreDocs) {
-            Document doc = searcher.storedFields().document(scoreDoc.doc);
-            extractAndCountTerms(doc.get("headline"), topKTermFreqs);
-            extractAndCountTerms(doc.get("title"), topKTermFreqs);
-            extractAndCountTerms(doc.get("content"), topKTermFreqs);
+            Document doc = storedFields.document(scoreDoc.doc);
+            for (String field : targetFields) {
+                extractAndCountTerms(field, doc.get(field), topKTermFreqs);
+            }
         }
 
         // 3. Score candidate terms using TF * IDF
@@ -120,7 +126,7 @@ public class PseudoRelevanceFeedback {
             }
 
             // Estimate document frequency on the primary content field
-            int docFreq = reader.docFreq(new Term("content", termText));
+            int docFreq = reader.docFreq(new Term(IndexSchema.CONTENT, termText));
             double idf = Math.log((double) (totalDocs + 1) / (docFreq + 1));
             double weight = tf * idf;
 
@@ -131,7 +137,8 @@ public class PseudoRelevanceFeedback {
 
         // 4. Select top-M terms
         Collections.sort(scoredTerms);
-        List<ExpandedTerm> selectedExpansion = scoredTerms.subList(0, Math.min(topMTerms, scoredTerms.size()));
+        List<ExpandedTerm> selectedExpansion =
+                List.copyOf(scoredTerms.subList(0, Math.min(topMTerms, scoredTerms.size())));
 
         if (selectedExpansion.isEmpty()) {
             return new PRFResult(initialQuery, Collections.emptyList());
@@ -139,48 +146,44 @@ public class PseudoRelevanceFeedback {
 
         // 5. Construct Expanded BooleanQuery: (OriginalQuery ^ alpha) + (ExpansionTerms ^ beta)
         BooleanQuery.Builder builder = new BooleanQuery.Builder();
-
-        // Add original query with originalQueryBoost
         builder.add(new BoostQuery(initialQuery, originalQueryBoost), BooleanClause.Occur.SHOULD);
 
-        // Build expansion query clause
-        StringBuilder expansionClause = new StringBuilder();
+        // Each expansion term is searched in every target field, weighted relative to the best term
+        BooleanQuery.Builder expansion = new BooleanQuery.Builder();
         double maxWeight = selectedExpansion.get(0).weight();
         for (ExpandedTerm ext : selectedExpansion) {
             float relativeBoost = (float) (ext.weight() / (maxWeight > 0 ? maxWeight : 1.0));
-            expansionClause.append(ext.term()).append("^").append(String.format("%.2f", relativeBoost)).append(" ");
+            for (String field : targetFields) {
+                expansion.add(new BoostQuery(new TermQuery(new Term(field, ext.term())), relativeBoost),
+                        BooleanClause.Occur.SHOULD);
+            }
         }
-
-        MultiFieldQueryParser parser = new MultiFieldQueryParser(targetFields, analyzer);
-        Query expansionQuery = parser.parse(expansionClause.toString().trim());
-        builder.add(new BoostQuery(expansionQuery, expansionTermsBoost), BooleanClause.Occur.SHOULD);
+        builder.add(new BoostQuery(expansion.build(), expansionTermsBoost), BooleanClause.Occur.SHOULD);
 
         return new PRFResult(builder.build(), selectedExpansion);
     }
 
-    private void extractAndCountTerms(String text, Map<String, Integer> termFreqs) throws IOException {
+    private void extractAndCountTerms(String field, String text, Map<String, Integer> termFreqs) throws IOException {
         if (text == null || text.isBlank()) return;
 
-        try (TokenStream stream = analyzer.tokenStream("content", text)) {
+        try (TokenStream stream = analyzer.tokenStream(field, text)) {
             CharTermAttribute termAtt = stream.addAttribute(CharTermAttribute.class);
             stream.reset();
             while (stream.incrementToken()) {
-                String term = termAtt.toString().toLowerCase();
-                termFreqs.merge(term, 1, Integer::sum);
+                termFreqs.merge(termAtt.toString(), 1, Integer::sum);
             }
             stream.end();
         }
     }
 
-    private Set<String> extractTokensFromQuery(Query query) {
-        Set<String> terms = new HashSet<>();
-        // Query toString gives approximate words
-        String[] words = query.toString().replaceAll("[^a-zA-Z0-9\\s]", " ").split("\\s+");
-        for (String w : words) {
-            if (w.length() >= 3) {
-                terms.add(w.toLowerCase());
-            }
+    /** The analysed terms of the original query, whatever field they target. */
+    private static Set<String> extractTermsFromQuery(Query query) {
+        Set<Term> terms = new HashSet<>();
+        query.visit(QueryVisitor.termCollector(terms));
+        Set<String> texts = new HashSet<>();
+        for (Term t : terms) {
+            texts.add(t.text());
         }
-        return terms;
+        return texts;
     }
 }

@@ -62,6 +62,10 @@ public class CorpusReader {
                 source.ifPresent(s -> files.add(new SourceFile(p, s)));
             }
         }
+        if (files.isEmpty()) {
+            throw new IOException("No TREC corpus files (ft/, fr94/, fbis/, latimes/) found under "
+                    + dataDir.toAbsolutePath());
+        }
         return files;
     }
 

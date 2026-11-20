@@ -8,7 +8,6 @@
 |---|---|---:|---|
 | `docno` | `StringField` | Yes | Exact TREC identifier for run-file/qrels matching |
 | `title` | `TextField` | Yes | Headline/title retrieval |
-| `headline` | `TextField` | Yes | Separate headline field when using the earlier parser model |
 | `content` | `TextField` | Yes | Article body and pseudo-relevance feedback term extraction |
 | `byline` | `TextField` | Yes | Optional author retrieval |
 | `source` | `StringField` | Yes | Exact collection name for filtering/reporting |
@@ -45,6 +44,8 @@ mvn -q -DskipTests package
 java --enable-native-access=ALL-UNNAMED -cp target/trec-search-engine-1.0.0-SNAPSHOT.jar \
   ie.tcd.cs7is3.index.IndexMain data index/news-porter news-porter 8
 ```
+
+The analyzer name is saved in the index commit; `App` refuses to search an index with a different analyzer.
 
 The index is recreated at the requested path. Use different paths for analyzer
 experiments, for example `index/porter`, `index/kstem`, and `index/snowball`.
