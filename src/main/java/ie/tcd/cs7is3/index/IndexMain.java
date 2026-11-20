@@ -1,5 +1,8 @@
 package ie.tcd.cs7is3.index;
 
+import ie.tcd.cs7is3.retrieval.AnalyzerFactory;
+import org.apache.lucene.analysis.Analyzer;
+
 import java.nio.file.Path;
 
 /** Command-line batch index builder for analyzer comparisons. */
@@ -19,7 +22,8 @@ public final class IndexMain {
                 ? Integer.parseInt(args[3])
                 : Runtime.getRuntime().availableProcessors();
 
-        try (IndexManager index = new IndexManager(Path.of(args[1]), analyzerName)) {
+        Analyzer analyzer = AnalyzerFactory.create(analyzerName);
+        try (IndexManager index = new IndexManager(Path.of(args[1]), analyzer)) {
             long indexed = index.buildIndex(Path.of(args[0]), threads);
             System.out.printf("Indexed %,d documents with analyzer '%s' into %s%n",
                     indexed, analyzerName, Path.of(args[1]).toAbsolutePath());

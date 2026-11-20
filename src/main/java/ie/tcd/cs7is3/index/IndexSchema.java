@@ -1,26 +1,19 @@
 package ie.tcd.cs7is3.index;
 
 import ie.tcd.cs7is3.ingest.TrecDocument;
+import ie.tcd.cs7is3.model.ParsedDocument;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
 
-/**
- * The single place where index field names are defined. Every part of the pipeline
- * (indexing, topic queries, PRF, Part 4 retrieval) uses these constants.
- */
+/** Defines the field names and Lucene document mappings. */
 public final class IndexSchema {
 
-    /** Exact TREC identifier: StringField, never analysed, stored for the run file. */
     public static final String DOCNO = "docno";
-    /** Headline / title of the article (FT and LA headline, FR94 title, FBIS TI). */
     public static final String TITLE = "title";
-    /** Headline + body text (see {@link #contentOf}). Stored because pseudo-relevance feedback reads it back. */
+    public static final String HEADLINE = "headline";
     public static final String CONTENT = "content";
-    /** Headline + the first {@value #LEAD_WORDS} words of the text: news articles state their topic up front. */
-    public static final String LEAD = "lead";
-    public static final int LEAD_WORDS = 120;
     public static final String BYLINE = "byline";
     public static final String SOURCE = "source";
     public static final String DATE = "date";

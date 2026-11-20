@@ -169,6 +169,12 @@ git push -u origin main
 
 ## Team Development Notes (Next Steps)
 
+### Role 2: Indexing and Analyzer Experiments
+
+The batch index builder and analyzer variants are documented in
+[docs/ROLE2_INDEXING.md](docs/ROLE2_INDEXING.md). Use a separate output directory
+for each analyzer comparison and pass the same analyzer name to the retrieval
+pipeline.
 
 - **Keep large files out of Git:** `.gitignore` excludes `data/`, `index/`, `results/`, `trec_eval/`, and archive files (`*.tar.gz`, `*.zip`, etc.) so the TREC document collection and generated Lucene indexes are never pushed to GitHub.
 - **Document IDs (`DOCNO`):** Ensure `DOCNO` is stored verbatim (e.g., via `StringField`) so evaluation outputs match the official QRels in `trec_eval` (rather than `DOCID`).

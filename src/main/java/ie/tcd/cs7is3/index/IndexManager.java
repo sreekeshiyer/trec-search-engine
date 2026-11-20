@@ -2,6 +2,8 @@ package ie.tcd.cs7is3.index;
 
 import ie.tcd.cs7is3.ingest.CorpusReader;
 import ie.tcd.cs7is3.ingest.TrecDocument;
+import ie.tcd.cs7is3.model.ParsedDocument;
+import ie.tcd.cs7is3.parser.DocumentParser;
 import ie.tcd.cs7is3.retrieval.AnalyzerFactory;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.document.Document;

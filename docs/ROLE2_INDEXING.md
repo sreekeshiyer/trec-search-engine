@@ -2,8 +2,7 @@
 
 ## Index fields
 
-`IndexSchema` maps each article parsed by the Role 1 `CorpusReader` into the following Lucene fields.
-The constants in `IndexSchema` are the single source of field names for indexing, topic queries, PRF and Part 4:
+`IndexSchema` maps each parsed article into the following Lucene fields:
 
 | Field | Type | Stored | Purpose |
 |---|---|---:|---|
