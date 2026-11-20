@@ -1,6 +1,17 @@
 package ie.tcd.cs7is3.retrieval;
 
+import ie.tcd.cs7is3.index.IndexManager;
+import ie.tcd.cs7is3.model.Topic;
+import ie.tcd.cs7is3.topic.NarrativeFilter;
+import ie.tcd.cs7is3.topic.PseudoRelevanceFeedback;
+import ie.tcd.cs7is3.topic.TopicParser;
+import ie.tcd.cs7is3.topic.TopicQueryFormulator;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +32,8 @@ import org.apache.lucene.store.FSDirectory;
  *        ie.tcd.cs7is3.retrieval.RetrievalMain <command> ...
  *
  *   prepare-sample <cranfieldDir> <outDir>                  build a Cranfield test index, queries.tsv, qrels.txt
+ *   prepare-topics <topicsFile> <queries.tsv>              build TSV queries with filtered positive narrative
+ *   trec <corpusDir> <topicsFile> <indexDir> <resultsDir>  build and run the full TREC pipeline
  *   search <indexDir> <queries.tsv> <model> <runFile>       one run with one retrieval model
  *   grid   <indexDir> <queries.tsv> <resultsDir>            many models / parameters, one run file each
  *
@@ -80,6 +93,17 @@ public final class RetrievalMain {
                 need(pos, 3);
                 CranfieldSample.prepare(Path.of(pos.get(1)), Path.of(pos.get(2)), analyzer);
             }
+            case "prepare-topics" -> {
+                need(pos, 3);
+                List<Topic> topics = new TopicParser().parseFile(Path.of(pos.get(1)));
+                writeTopicQueries(topics, Path.of(pos.get(2)));
+                System.out.println("Wrote " + topics.size() + " queries (Title + Desc + Positive Narrative) -> " + pos.get(2));
+            }
+            case "trec" -> {
+                need(pos, 5);
+                runTrec(Path.of(pos.get(1)), Path.of(pos.get(2)), Path.of(pos.get(3)),
+                        Path.of(pos.get(4)), analyzer, fields, topN);
+            }
             case "search" -> {
                 need(pos, 5);
                 String spec = pos.get(3);
@@ -94,6 +118,7 @@ public final class RetrievalMain {
                             + " with results) using " + spec + " -> " + pos.get(4));
                 }
             }
+
             case "grid" -> {
                 need(pos, 4);
                 GridSearch.run(Path.of(pos.get(1)), Path.of(pos.get(2)), Path.of(pos.get(3)),
@@ -102,6 +127,66 @@ public final class RetrievalMain {
             default -> {
                 usage();
                 fail("Unknown command: " + pos.get(0));
+            }
+        }
+    }
+
+    private static void runTrec(Path corpusDir, Path topicsFile, Path indexDir, Path resultsDir,
+                                Analyzer analyzer, Map<String, Float> fields, int topN) throws Exception {
+        Files.createDirectories(resultsDir);
+        List<Topic> topics = new TopicParser().parseFile(topicsFile);
+        if (topics.isEmpty()) {
+            throw new IOException("No topics found in " + topicsFile);
+        }
+
+        Path baseline = resultsDir.resolve("run_bm25_baseline.txt");
+        Path prfRun = resultsDir.resolve("run_bm25_prf.txt");
+        Path queriesTsv = resultsDir.resolve("topics.tsv");
+        writeTopicQueries(topics, queriesTsv);
+
+        long indexed;
+        try (IndexManager indexManager =
+                     new IndexManager(indexDir, analyzer, ModelFactory.create("bm25"))) {
+            indexed = indexManager.buildIndexFromCorpus(corpusDir);
+            TopicQueryFormulator formulator = new TopicQueryFormulator(analyzer);
+            PseudoRelevanceFeedback prf = new PseudoRelevanceFeedback(analyzer);
+            TopicQueryRunner.RunResult result = TopicQueryRunner.run(
+                    indexManager.getIndexSearcher(), topics, formulator, prf, topN,
+                    baseline, prfRun);
+            System.out.printf("Indexed %,d documents and %d topics.%n", indexed, topics.size());
+            System.out.printf("Wrote %d baseline lines and %d PRF lines to %s%n",
+                    result.baselineLines(), result.prfLines(), resultsDir);
+        }
+
+        List<String> specs = GridSearch.defaultGrid();
+        GridSearch.run(indexDir, queriesTsv, resultsDir, analyzer, fields, topN, specs);
+        System.out.printf("Indexed %,d documents and wrote %d model runs to %s%n",
+                indexed, specs.size(), resultsDir);
+    }
+
+    private static void writeTopicQueries(List<Topic> topics, Path queriesTsv) throws IOException {
+        try (BufferedWriter writer = Files.newBufferedWriter(queriesTsv, StandardCharsets.UTF_8)) {
+            for (Topic topic : topics) {
+                writer.write(topic.id());
+                writer.write('\t');
+
+                StringBuilder query = new StringBuilder();
+                // 1. Repeating title gives it double weight over long narrative/description sentences
+                query.append(topic.title()).append(" ").append(topic.title());
+
+                if (topic.description() != null && !topic.description().isBlank()) {
+                    query.append(" ").append(topic.description());
+                }
+
+                if (topic.narrative() != null && !topic.narrative().isBlank()) {
+                    String positiveNarrative = NarrativeFilter.extractPositiveInformation(topic.narrative());
+                    if (!positiveNarrative.isBlank()) {
+                        query.append(" ").append(positiveNarrative);
+                    }
+                }
+
+                writer.write(query.toString().trim());
+                writer.newLine();
             }
         }
     }
@@ -124,6 +209,8 @@ public final class RetrievalMain {
 
             Commands:
               prepare-sample <cranfieldDir> <outDir>
+              prepare-topics <topicsFile> <queries.tsv>              build TSV queries with filtered positive narrative
+              trec <corpusDir> <topicsFile> <indexDir> <resultsDir>  build BM25/PRF and all grid runs
               search <indexDir> <queries.tsv> <model> <runFile>
               grid   <indexDir> <queries.tsv> <resultsDir>
 

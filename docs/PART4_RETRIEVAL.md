@@ -72,11 +72,27 @@ $RUN grid data/cranfield-sample/index data/cranfield-sample/queries.tsv results/
 python3 scripts/evaluate.py --qrels data/cranfield-sample/qrels.txt --runs results/cranfield
 ```
 
+For the production TREC collection, build the index and generate the baseline, PRF,
+and all configured retrieval-model runs directly:
+
+```bash
+mvn -q clean package
+java --enable-native-access=ALL-UNNAMED \
+  -cp target/trec-search-engine-1.0.0-SNAPSHOT.jar \
+  ie.tcd.cs7is3.retrieval.RetrievalMain trec data topics index results
+python3 scripts/evaluate.py --qrels qrels.assignment2.part1 --runs results
+```
+
+The command also writes `results/topics.tsv` for the grid-search input. The evaluation
+script normalises Federal Register qrels identifiers before invoking
+`trec_eval`, so identifiers containing a separator space match the canonical IDs in
+the generated run files.
+
 ### On Windows (no WSL)
 
 Everything runs natively except trec_eval, which needs a C compiler to build.
-Without it, `evaluate.py` uses its built-in scorer, which computes the same measures
-the same way (checked against trec_eval's own code). Use real trec_eval for official numbers.
+Build the executable with a native compiler or under WSL before running
+`evaluate.py`; the script requires the official trec_eval executable.
 
 ```powershell
 mvn -q clean package

@@ -31,15 +31,15 @@ public final class GridSearch {
 
         specs.add("vsm");
 
-        for (float k1 : new float[] {0.6f, 0.9f, 1.2f, 1.5f, 1.8f}) {
-            for (float b : new float[] {0.3f, 0.5f, 0.75f, 0.9f}) {
+        for (float k1 : new float[] {1.5f, 1.8f}) {
+            for (float b : new float[] {0.3f, 0.5f}) {
                 specs.add(String.format(Locale.ROOT, "bm25:k1=%.2f,b=%.2f", k1, b));
             }
         }
-        for (float mu : new float[] {100f, 300f, 500f, 1000f, 2000f}) {
+        for (float mu : new float[] {2000f, 4000f, 4500f, 5000f, 6500f, 8000f}) {
             specs.add(String.format(Locale.ROOT, "lmd:mu=%.0f", mu));
         }
-        for (float lambda : new float[] {0.1f, 0.3f, 0.5f, 0.7f, 0.9f}) {
+        for (float lambda : new float[] {0.1f, 0.3f, 0.5f, 0.7f}) {
             specs.add(String.format(Locale.ROOT, "lmjm:lambda=%.1f", lambda));
         }
         specs.add("dfr");

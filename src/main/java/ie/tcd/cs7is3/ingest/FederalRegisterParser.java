@@ -45,6 +45,8 @@ import java.util.regex.Pattern;
 public class FederalRegisterParser extends TrecParser {
 
     private static final Pattern DOCNO_DATE = Pattern.compile("^FR(\\d{2})(\\d{2})(\\d{2})", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NON_CANONICAL_DOCNO =
+            Pattern.compile("^(FR\\d{6}):(\\d+)-\\s*(\\d+)$", Pattern.CASE_INSENSITIVE);
 
     /** Administrative boilerplate (filing stamps, billing codes, CFR/docket numbers) that is not about the topic. */
     private static final String[] BOILERPLATE = {"FRFILING", "BILLING", "CFRNO", "RINDOCK"};
@@ -95,7 +97,7 @@ public class FederalRegisterParser extends TrecParser {
 
     @Override
     protected TrecDocument parseDocument(String block) {
-        String docno = docno(block);
+        String docno = canonicalDocno(docno(block));
 
         String date = "";
         Matcher m = DOCNO_DATE.matcher(docno);
@@ -118,6 +120,18 @@ public class FederalRegisterParser extends TrecParser {
         FinancialTimesParser.putIfPresent(extras, "summary", stripLabels(cleanElement(block, "SUMMARY")));
 
         return new TrecDocument(docno, Source.FR94, date, title, "", text, extras);
+    }
+
+    /**
+     * Uses the hyphenated identifier form emitted by the run files and expected by the qrels
+     * normalisation in the evaluation script.
+     */
+    static String canonicalDocno(String value) {
+        Matcher matcher = NON_CANONICAL_DOCNO.matcher(value.trim());
+        if (!matcher.matches()) {
+            return value.trim();
+        }
+        return matcher.group(1).toUpperCase() + "-" + matcher.group(2) + "-" + matcher.group(3);
     }
 
     static String stripLabels(String s) {

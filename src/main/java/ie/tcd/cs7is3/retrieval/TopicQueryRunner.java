@@ -34,6 +34,7 @@ public final class TopicQueryRunner {
     private TopicQueryRunner() {
     }
 
+    // Backward-compatible default
     public static RunResult run(
             IndexSearcher searcher,
             List<Topic> topics,
@@ -42,28 +43,38 @@ public final class TopicQueryRunner {
             int topN,
             Path baselineRunFile,
             Path prfRunFile) throws IOException, ParseException {
+        return run(searcher, "BM25_TITLE_DESC", "BM25_PRF_EXPANDED",
+                topics, formulator, prf, topN, baselineRunFile, prfRunFile);
+    }
+    // Flexible runner for ANY retrieval model
+    public static RunResult run(
+            IndexSearcher searcher,
+            String baselineTag,
+            String prfTag,
+            List<Topic> topics,
+            TopicQueryFormulator formulator,
+            PseudoRelevanceFeedback prf,
+            int topN,
+            Path baselineRunFile,
+            Path prfRunFile) throws IOException, ParseException {
         createParentDirectory(baselineRunFile);
         createParentDirectory(prfRunFile);
-
         int baselineLines = 0;
         int prfLines = 0;
         List<String> prfSampleLines = new ArrayList<>(3);
         StoredFields storedFields = searcher.storedFields();
-
         try (BufferedWriter baselineWriter = Files.newBufferedWriter(baselineRunFile, StandardCharsets.UTF_8);
              BufferedWriter prfWriter = Files.newBufferedWriter(prfRunFile, StandardCharsets.UTF_8)) {
             for (Topic topic : topics) {
                 Query baselineQuery = formulator.formulateLuceneQuery(topic, QueryStrategy.TITLE_DESC);
                 baselineLines += writeTopicResults(
-                        searcher, storedFields, baselineQuery, topic.id(), topN, "BM25_TITLE_DESC", baselineWriter, null);
-
+                        searcher, storedFields, baselineQuery, topic.id(), topN, baselineTag, baselineWriter, null);
                 PseudoRelevanceFeedback.PRFResult expanded = prf.expandQuery(searcher, baselineQuery);
                 prfLines += writeTopicResults(
                         searcher, storedFields, expanded.expandedQuery(), topic.id(), topN,
-                        "BM25_PRF_EXPANDED", prfWriter, prfSampleLines);
+                        prfTag, prfWriter, prfSampleLines);
             }
         }
-
         return new RunResult(baselineLines, prfLines, List.copyOf(prfSampleLines));
     }
 

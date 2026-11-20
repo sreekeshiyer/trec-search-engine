@@ -143,11 +143,17 @@ public class IndexManager implements AutoCloseable {
 
         doc.add(new StringField("docno", trecDocument.docno(), Field.Store.YES));
 
-        if (!trecDocument.title().isBlank()) {
+        // Fall back to "partOf" for FR94 continuation notices
+        String title = !trecDocument.title().isBlank() 
+            ? trecDocument.title() 
+            : trecDocument.extra("partOf");
+
+        if (!title.isBlank()) {
             doc.add(new TextField("title", trecDocument.title(), Field.Store.YES));
+            doc.add(new TextField("headline", trecDocument.title(), Field.Store.YES));
         }
         if (!trecDocument.byline().isBlank()) {
-            doc.add(new TextField("headline", trecDocument.byline(), Field.Store.YES));
+            doc.add(new TextField("author", trecDocument.byline(), Field.Store.YES));
         }
         if (!trecDocument.text().isBlank()) {
             doc.add(new TextField("content", trecDocument.text(), Field.Store.YES));

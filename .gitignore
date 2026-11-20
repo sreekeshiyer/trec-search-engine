@@ -40,7 +40,6 @@ replay_pid*.log
 #  un-ignore specific small files later if needed, e.g. !data/topics)
 data/
 index/
-results/
 trec_eval/
 *.tar.gz
 *.tgz
