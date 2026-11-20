@@ -57,8 +57,18 @@ public class PseudoRelevanceFeedback {
 
     public record PRFResult(Query expandedQuery, List<ExpandedTerm> expansionTerms) {}
 
+    // Add news domain stopwords:
+    private static final Set<String> NEWS_STOPWORDS = Set.of(
+        "said", "say", "says", "year", "years", "percent", "new", "state", "states",
+        "government", "reported", "report", "reports", "officials", "official",
+        "spokesman", "told", "agency", "department", "company", "companies",
+        "million", "billion", "yesterday", "today", "people", "would", "could",
+        "time", "first", "last", "also", "one", "two", "three", "united", "country",
+        "countries", "presid", "minist"
+    );
+    // Update default constructor with conservative parameters:
     public PseudoRelevanceFeedback(Analyzer analyzer) {
-        this(analyzer, new String[]{"headline", "title", "content"}, 5, 8, 1.0f, 0.5f);
+        this(analyzer, new String[]{"headline", "title", "content"}, 3, 4, 2.0f, 0.20f);
     }
 
     public PseudoRelevanceFeedback(
@@ -105,7 +115,13 @@ public class PseudoRelevanceFeedback {
             Document doc = searcher.storedFields().document(scoreDoc.doc);
             extractAndCountTerms(doc.get("headline"), topKTermFreqs);
             extractAndCountTerms(doc.get("title"), topKTermFreqs);
-            extractAndCountTerms(doc.get("content"), topKTermFreqs);
+            
+            // Only extract from the lead paragraph (first 1500 chars) of news content:
+            String content = doc.get("content");
+            if (content != null) {
+                String lead = content.length() > 1500 ? content.substring(0, 1500) : content;
+                extractAndCountTerms(lead, topKTermFreqs);
+            }
         }
 
         // 3. Score candidate terms using TF * IDF
@@ -114,9 +130,9 @@ public class PseudoRelevanceFeedback {
             String termText = entry.getKey();
             int tf = entry.getValue();
 
-            // Skip terms that were already in the original query or are very short
-            if (termText.length() < 3 || originalQueryTerms.contains(termText)) {
-                continue;
+            // Skip terms that were already in the original query or are very short; or are news stopwords
+            if (termText.length() < 3 || originalQueryTerms.contains(termText) || NEWS_STOPWORDS.contains(termText)) {
+            continue;
             }
 
             // Estimate document frequency on the primary content field
@@ -142,6 +158,8 @@ public class PseudoRelevanceFeedback {
 
         // Add original query with originalQueryBoost
         builder.add(new BoostQuery(initialQuery, originalQueryBoost), BooleanClause.Occur.SHOULD);
+
+        
 
         // Build expansion query clause
         StringBuilder expansionClause = new StringBuilder();

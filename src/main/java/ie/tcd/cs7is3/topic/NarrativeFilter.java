@@ -33,13 +33,14 @@ public class NarrativeFilter {
             "unless"
     );
 
-    private static final List<Pattern> BOILERPLATE_PREFIXES = List.of(
+    private static final List<Pattern> BOILERPLATE_PATTERNS = List.of(
             Pattern.compile("(?i)^\\s*a\\s+relevant\\s+document\\s+(will|must|may|should|could|can)?\\s*(focus\\s+on|discuss|contain|identify|include|provide|show|cite)?\\s*"),
             Pattern.compile("(?i)^\\s*relevant\\s+documents\\s+(will|must|may|should)?\\s*(contain|discuss|provide|show|cite|identify)?\\s*"),
             Pattern.compile("(?i)^\\s*to\\s+be\\s+relevant,\\s*(a\\s+document\\s+must)?\\s*"),
             Pattern.compile("(?i)^\\s*relevant\\s+items\\s+(include|contain)?\\s*"),
             Pattern.compile("(?i)^\\s*any\\s+discussion\\s+of\\s*"),
-            Pattern.compile("(?i)^\\s*documents\\s+(describing|discussing|mentioning)\\s*")
+            Pattern.compile("(?i)^\\s*documents\\s+(describing|discussing|mentioning|pertaining\\s+to)\\s*"),
+            Pattern.compile("(?i)\\s+(are|is)\\s+(also\\s+)?relevant\\.?$")
     );
 
     /**
@@ -53,8 +54,11 @@ public class NarrativeFilter {
             return "";
         }
 
-        // Split narrative into sentences (by period, semicolon, or newline boundaries)
-        String[] sentences = rawNarrative.split("(?<=[.;])\\s+|\\n+");
+        // Normalize all whitespace and hard line-breaks from SGML into single spaces
+        String normalized = rawNarrative.replaceAll("\\s+", " ").trim();
+
+        // Split narrative into sentences (by period or semicolon boundaries)
+        String[] sentences = normalized.split("(?<=[.;])\\s+");
         List<String> positiveClauses = new ArrayList<>();
 
         for (String sentence : sentences) {
@@ -75,7 +79,7 @@ public class NarrativeFilter {
             if (!isNegative) {
                 // Strip assessor boilerplate to leave the core subject matter
                 String cleaned = trimmed;
-                for (Pattern boilerplate : BOILERPLATE_PREFIXES) {
+                for (Pattern boilerplate : BOILERPLATE_PATTERNS) {
                     cleaned = boilerplate.matcher(cleaned).replaceAll("");
                 }
                 cleaned = cleaned.trim();
